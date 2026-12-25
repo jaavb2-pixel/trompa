@@ -605,7 +605,7 @@
   <div>
     <div class="logo">
       ♩ Trompa
-      <span>Registre de Pràctica 2026</span>
+      <span id="header-any">Registre de Pràctica</span>
     </div>
   </div>
   <div class="date-display" id="headerDate"></div>
@@ -757,9 +757,6 @@
       <div class="month-selector">
         <label class="field-label" style="margin:0; white-space:nowrap">Any:</label>
         <select id="sel-any" onchange="renderCharts()" style="width:auto;padding:0.5rem 0.75rem;font-size:0.85rem;">
-          <option value="all">Tots</option>
-          <option value="2025">2025</option>
-          <option value="2026" selected>2026</option>
         </select>
         <label class="field-label" style="margin:0; white-space:nowrap">Mes:</label>
         <select id="sel-mes" onchange="renderCharts()"></select>
@@ -791,9 +788,6 @@
     <div class="hist-filters">
       <label class="field-label" style="margin:0">Any:</label>
       <select id="hist-any" onchange="renderHistorial()" style="width:auto;">
-        <option value="all">Tots</option>
-        <option value="2025">2025</option>
-        <option value="2026" selected>2026</option>
       </select>
       <label class="field-label" style="margin:0">Mes:</label>
       <select id="hist-mes" onchange="renderHistorial()"></select>
@@ -819,7 +813,27 @@
 <div class="toast" id="toast"></div>
 
 <script>
-const STORAGE_KEY = 'trompa_2026_dades';
+const STORAGE_KEY = 'trompa_dades';
+const STORAGE_KEY_ANTIC = 'trompa_2026_dades';
+try { // migració de la clau antiga (2026)
+  if (!localStorage.getItem(STORAGE_KEY) && localStorage.getItem(STORAGE_KEY_ANTIC)) {
+    localStorage.setItem(STORAGE_KEY, localStorage.getItem(STORAGE_KEY_ANTIC));
+  }
+} catch(e) {}
+
+/* ── UN FULL DE CÀLCUL (i un Apps Script) PER A CADA ANY ──
+   Quan comence un any nou, afegeix ací una línia amb l'adreça del nou Apps Script. */
+const FULLS_PER_ANY = {
+  2026: 'https://script.google.com/macros/s/AKfycbzE645xPlktmxqTjUUM3opLeQK9lRqvBRWhVJ10SVtldp20U3jEjhBdJc3APjKhf3nEUQ/exec',
+  2027: 'https://script.google.com/macros/s/AKfycbxnyjQKSey6AydnGaIoZiiA4k_sVYGJUliiNsK3ODrxc8Oos3THAAC6949oHPCzZD6z8g/exec'
+};
+function urlPerAny(any) { return FULLS_PER_ANY[any] || ''; }
+function urlPerData(data) { return urlPerAny(parseInt(data.split('-')[0])); }
+
+function avui() { // data d'avui en hora local (no UTC)
+  const d = new Date();
+  return d.getFullYear() + '-' + String(d.getMonth()+1).padStart(2,'0') + '-' + String(d.getDate()).padStart(2,'0');
+}
 const MESOS = ['Gener','Febrer','Març','Abril','Maig','Juny','Juliol','Agost','Setembre','Octubre','Novembre','Desembre'];
 const CAT_COLORS = ['#8b4513','#c17f3a','#3a6b35','#1a5276','#6c3483','#c0392b'];
 const CAT_LABELS = ['W. Curt','W. Rutines','Estudis','Repertori','Quintet','Assaig/Concert'];
@@ -882,7 +896,6 @@ function selFresc(btn) {
 }
 
 /* ── Google Sheets ── */
-const APPS_SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbzE645xPlktmxqTjUUM3opLeQK9lRqvBRWhVJ10SVtldp20U3jEjhBdJc3APjKhf3nEUQ/exec';
 
 function saveToSheet(entry) {
   const params = new URLSearchParams({
@@ -897,9 +910,15 @@ function saveToSheet(entry) {
     fresc:      entry.fresc,
     notes:      entry.notes || ''
   });
-  fetch(APPS_SCRIPT_URL + '?' + params.toString())
+  const url = urlPerData(entry.data);
+  if (!url) {
+    showToast('⚠ Guardat només a l\'app: encara no hi ha full de càlcul per a ' + entry.data.split('-')[0]);
+    return;
+  }
+  fetch(url + '?' + params.toString())
     .then(r => r.json())
     .then(r => {
+      if (r.status !== 'ok') showToast('⚠ El full no ha acceptat la data: ' + (r.msg || ''));
       console.log('Sheet OK:', r);
       // Confirmat pel Sheet: assegura localStorage amb valors correctes
       const dades = getData();
@@ -942,7 +961,7 @@ function saveEntry() {
 }
 
 function resetForm() {
-  const today = new Date().toISOString().split('T')[0];
+  const today = avui();
   document.getElementById('f-data').value = today;
   document.getElementById('f-notes').value = '';
   document.getElementById('f-total').value = '';
@@ -963,6 +982,24 @@ function showToast(msg) {
   t.textContent = msg;
   t.style.display = 'block';
   setTimeout(() => { t.style.display = 'none'; }, 2500);
+}
+
+/* ── selectors d'any (dinàmics) ── */
+function populateYearSelectors() {
+  const anys = new Set(Object.keys(FULLS_PER_ANY).map(Number));
+  anys.add(new Date().getFullYear());
+  getData().forEach(e => anys.add(parseInt(e.data.split('-')[0])));
+  const llista = [...anys].filter(a => a > 2000).sort((a,b) => b-a);
+  const actual = String(new Date().getFullYear());
+  ['sel-any','hist-any'].forEach(id => {
+    const sel = document.getElementById(id);
+    if (!sel) return;
+    const cur = sel.value;
+    sel.innerHTML = '<option value="all">Tots</option>' +
+      llista.map(a => `<option value="${a}">${a}</option>`).join('');
+    if (cur && [...sel.options].some(o => o.value === cur)) sel.value = cur;
+    else sel.value = actual;
+  });
 }
 
 /* ── month selectors ── */
@@ -1065,7 +1102,8 @@ function renderMetrics(dades) {
 function renderLinia(dades) {
   destroyChart('linia');
   if (!dades.length) return;
-  const labels = dades.map(e => e.data.slice(5));
+  const mesclat = new Set(dades.map(e => e.data.slice(0,4))).size > 1;
+  const labels = dades.map(e => mesclat ? e.data : e.data.slice(5));
   function entryMin2(e) {
     if (e.total && e.total.trim() && e.total !== '0:00:00') {
       const p = e.total.split(':');
@@ -1136,14 +1174,21 @@ function renderBarres(dades) {
 
 function renderAcumulat() {
   destroyChart('acumulat');
-  const dades = getData();
+  const anyEl = document.getElementById('sel-any');
+  const anyVal = anyEl ? anyEl.value : 'all';
+  const dades = getData().filter(e => anyVal === 'all' || e.data.split('-')[0] === anyVal);
   if (!dades.length) return;
-  const mesosPresents = [...new Set(dades.map(e => getMes(e.data)))].sort((a,b)=>a-b);
-  const labels = mesosPresents.map(m => MESOS[m]);
+  // Agrupa per any-mes (així mai es barregen mesos d'anys diferents)
+  const clau = e => e.data.slice(0,7);
+  const claus = [...new Set(dades.map(clau))].sort();
+  const labels = claus.map(c => {
+    const [a,m] = c.split('-');
+    return MESOS[parseInt(m)-1] + (anyVal === 'all' ? ' ' + a : '');
+  });
   const datasets = CAT_KEYS.map((k,i) => ({
     label: CAT_LABELS[i],
-    data: mesosPresents.map(m => {
-      const sum = dades.filter(e => getMes(e.data)===m).reduce((s,e)=>s+(e[k]||0),0);
+    data: claus.map(c => {
+      const sum = dades.filter(e => clau(e)===c).reduce((s,e)=>s+(e[k]||0),0);
       return (sum/60).toFixed(2);
     }),
     backgroundColor: CAT_COLORS[i],
@@ -1197,11 +1242,13 @@ function renderHistorial() {
 
 /* ── init ── */
 (function init() {
-  const today = new Date().toISOString().split('T')[0];
+  const today = avui();
   document.getElementById('f-data').value = today;
   document.getElementById('headerDate').textContent = new Date().toLocaleDateString('ca-ES', {
     weekday: 'long', day: 'numeric', month: 'long', year: 'numeric'
   });
+  document.getElementById('header-any').textContent = 'Registre de Pràctica ' + new Date().getFullYear();
+  populateYearSelectors();
   carregarDelSheet();
   document.getElementById('f-data').addEventListener('change', function() {
     carregarEntradaPerData(this.value);
@@ -1268,10 +1315,17 @@ function resetFormSenseData() {
 }
 
 function carregarDelSheet() {
-  fetch(APPS_SCRIPT_URL + '?accio=llegir')
-    .then(r => r.json())
-    .then(r => {
-      if (r.status !== 'ok') return;
+  const urls = Object.entries(FULLS_PER_ANY).filter(([any,u]) => u);
+  Promise.allSettled(urls.map(([any,u]) =>
+    fetch(u + '?accio=llegir').then(r => r.json())
+  )).then(resultats => {
+      const totes = [];
+      resultats.forEach(res => {
+        if (res.status === 'fulfilled' && res.value && res.value.status === 'ok') {
+          res.value.dades.forEach(e => totes.push(e));
+        }
+      });
+      const r = { dades: totes };
 
       // Construeix mapa del Sheet, deduplicant per data (queda la que té més camps)
       const map = new Map();
@@ -1288,6 +1342,9 @@ function carregarDelSheet() {
           fresc:      e.fresc      || 'fresc',
           notes:      e.notes      || ''
         };
+        // Salta els dies buits del full (sense cap activitat, total ni notes)
+        const buit = CAT_KEYS.every(k => !clean[k]) && !clean.total && !clean.notes;
+        if (buit) return;
         if (!map.has(e.data)) {
           map.set(e.data, clean);
         } else {
@@ -1319,6 +1376,7 @@ function carregarDelSheet() {
       saveData(dades);
       sheetCarregat = true;
       console.log('Dades carregades del Sheet:', dades.length, 'entrades');
+      populateYearSelectors();
       const pagGraf = document.getElementById('page-grafiques');
       const pagHist = document.getElementById('page-historial');
       if (pagGraf && pagGraf.classList.contains('active')) {
@@ -1327,8 +1385,11 @@ function carregarDelSheet() {
       if (pagHist && pagHist.classList.contains('active')) {
         populateMonthSelector('hist-mes'); renderHistorial();
       }
-    })
-    .catch(err => console.warn('Error carregant Sheet:', err));
+  }).catch(err => {
+    console.warn('Error carregant Sheet:', err);
+    sheetCarregat = true; // continua amb les dades locals
+    populateYearSelectors();
+  });
 }
 </script>
 </body>
